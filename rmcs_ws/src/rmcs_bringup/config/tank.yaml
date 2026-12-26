@@ -6,7 +6,6 @@ rmcs_bringup:
   ros__parameters:
     num_axis: 7
     # 0 = all joints, 1..7 = only tune this joint
-    # available for both common pid and mit pd controller
     pid_active_joint: 0
 
 rmcs_executor:
@@ -55,10 +54,10 @@ tank:
     steering_left_back_zero_point: 4502
     steering_right_back_zero_point: 1682
     steering_right_front_zero_point: 1012
-    joint1_zero_point: 0
+    joint1_zero_point: 39223
     joint2_zero_point: 3199
-    joint3_zero_point: 29671
-    joint4_zero_point: 28227
+    joint3_zero_point: 37941
+    joint4_zero_point: 36247
     joint5_zero_point: 48766
     joint6_zero_point: 62218
     joint7_zero_point: 32003
@@ -70,11 +69,8 @@ tank:
 
     imu_rpy: [0.0, 0.0, 3.1415926]
 
-    # 切换到 MIT 模式后需在此调整 PID 参数
-    joint3_mit_kp: 75.0
-    joint3_mit_kd: 5.0
-    joint4_mit_kp: 100.0
-    joint4_mit_kd: 4.0
+    # J4 位置速度模式 (0x124) 最大运动速度 (rad/s，协议范围 0.01~30.0)
+    joint4_pos_vel_max_velocity: 2.0
 
 tank_chassis_controller:
   ros__parameters:
@@ -123,7 +119,7 @@ tank_stabilizing_controller:
 
 arm_config:
   ros__parameters:
-    theta_jump_threshold: 0.1
+    theta_jump_threshold: 0.0
     theta_jump_window_ms: 30
 
 tank_arm_controller:
@@ -140,85 +136,56 @@ arm_solver:
     controller_list: [gravity_kdl, friction, pid]
     friction_speed_threshold: [0.6, 0.3, 0.5, 0.32, 2.0, 2.0, 0.6]
 
-    joint_1_angle_kp: 0.0
+    joint_1_angle_kp: 1300.0
     joint_1_angle_ki: 0.0
-    joint_1_angle_kd: 0.0
-    joint_1_angle_output_min: -2.0
-    joint_1_angle_output_max: 2.0
-    joint_1_vel_kp: 0.0
+    joint_1_angle_kd: 50.0
+    joint_1_vel_kp: 0.6
     joint_1_vel_ki: 0.0
-    joint_1_vel_kd: 0.0
-    joint_1_vel_output_min: -5.0
-    joint_1_vel_output_max: 5.0
+    joint_1_vel_kd: 0.01
 
     joint_2_angle_kp: 15.0
     joint_2_angle_ki: 0.0
     joint_2_angle_kd: 0.3
-    joint_2_angle_output_min: -2.5
-    joint_2_angle_output_max: 2.5
     joint_2_vel_kp: 18.0
     joint_2_vel_ki: 0.0
     joint_2_vel_kd: 0.0
-    joint_2_vel_output_min: -25.0
-    joint_2_vel_output_max: 25.0
 
-    # 切换到 MIT 模式后此处 PID 不生效
-    joint_3_angle_kp: 0.0
+    joint_3_angle_kp: 15.0
     joint_3_angle_ki: 0.0
     joint_3_angle_kd: 0.0
-    joint_3_angle_output_min: -2.0
-    joint_3_angle_output_max: 2.0
-    joint_3_vel_kp: 0.0
+    joint_3_vel_kp: 4.0
     joint_3_vel_ki: 0.0
     joint_3_vel_kd: 0.0
-    joint_3_vel_output_min: -8.0
-    joint_3_vel_output_max: 8.0
 
-    # 切换到 MIT 模式后此处 PID 不生效
-    joint_4_angle_kp: 0.0
+    # J4 已切换为电机内部位置速度模式 (0x124)，此处 PID 不生效
+    joint_4_angle_kp: 600.0
     joint_4_angle_ki: 0.0
-    joint_4_angle_kd: 0.0
-    joint_4_angle_output_min: -3.5
-    joint_4_angle_output_max: 3.5
-    joint_4_vel_kp: 0.0
+    joint_4_angle_kd: 50.0
+    joint_4_vel_kp: 5.0
     joint_4_vel_ki: 0.0
     joint_4_vel_kd: 0.0
-    joint_4_vel_output_min: -10.0
-    joint_4_vel_output_max: 10.0
 
 
     joint_5_angle_kp: 360.0
     joint_5_angle_ki: 0.0
     joint_5_angle_kd: 8.0
-    joint_5_angle_output_min: -60.0
-    joint_5_angle_output_max: 60.0
     joint_5_vel_kp: 0.32
     joint_5_vel_ki: 0.0
     joint_5_vel_kd: 0.0
-    joint_5_vel_output_min: -6.0
-    joint_5_vel_output_max: 6.0
 
-    joint_6_angle_kp: 420.0
+    joint_6_angle_kp: 200.0
     joint_6_angle_ki: 0.0
-    joint_6_angle_kd: 9.0
-    joint_6_angle_output_min: -60.0
-    joint_6_angle_output_max: 60.0
+    joint_6_angle_kd: 0.0
     joint_6_vel_kp: 0.36
     joint_6_vel_ki: 0.0
     joint_6_vel_kd: 0.0
-    joint_6_vel_output_min: -6.0
-    joint_6_vel_output_max: 6.0
 
-    joint_7_angle_kp: 50.0
+    joint_7_angle_kp: 15.0
     joint_7_angle_ki: 0.0
-    joint_7_angle_kd: 1.5
-    joint_7_angle_output_min: -8.0
-    joint_7_angle_output_max: 8.0
-    joint_7_vel_kp: 0.09
+    joint_7_angle_kd: 0.0
+    joint_7_vel_kp: 0.05
     joint_7_vel_ki: 0.0
     joint_7_vel_kd: 0.0
-    joint_7_vel_output_min: -1.5
-    joint_7_vel_output_max: 1.5
 
 bullet_feeder_42mm:
   ros__parameters:
@@ -270,43 +237,6 @@ gripper_knob:
     stall_angle: 0.3
     stall_ticks: 250
 
-tank_gimbal_controller:
-  ros__parameters:
-    top_yaw_min_angle: -0.97
-    top_yaw_max_angle: 0.498
-    pitch_min_angle: -0.42
-    pitch_max_angle: 0.22
-    encoder_bottom_yaw_target_angle: 0.0
-
-    imu_joystick_sensitivity: 0.006
-    imu_mouse_sensitivity: 0.5
-    encoder_joystick_sensitivity: 0.00012
-    encoder_mouse_sensitivity: 0.057
-    encoder_mouse_pitch_sensitivity: 0.0475
-
-    pitch_angle_kp: 15.0
-    pitch_angle_ki: 0.0
-    pitch_angle_kd: 0.0
-
-    pitch_velocity_kp: 6.0
-    pitch_velocity_ki: 0.0
-    pitch_velocity_kd: 0.0
-
-    top_yaw_angle_kp: 35.0
-    top_yaw_angle_ki: 0.0
-    top_yaw_angle_kd: 0.0
-
-    top_yaw_velocity_kp: 0.6
-    top_yaw_velocity_ki: 0.0
-    top_yaw_velocity_kd: 0.0
-
-    bottom_yaw_angle_kp: 15.0
-    bottom_yaw_angle_ki: 0.0
-    bottom_yaw_angle_kd: 1.0
-
-    bottom_yaw_velocity_kp: 0.6
-    bottom_yaw_velocity_ki: 0.0
-    bottom_yaw_velocity_kd: 0.0
 
 tank_gimbal_controller:
   ros__parameters:
@@ -314,7 +244,6 @@ tank_gimbal_controller:
     top_yaw_max_angle: 0.498
     pitch_min_angle: -0.42
     pitch_max_angle: 0.22
-    encoder_bottom_yaw_target_angle: 0.0
 
     imu_joystick_sensitivity: 0.006
     imu_mouse_sensitivity: 0.5

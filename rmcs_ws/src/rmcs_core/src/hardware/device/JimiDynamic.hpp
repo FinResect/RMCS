@@ -38,6 +38,7 @@ public:
         Config& set_reversed() { return reversed = true, *this; }
         Config& enable_multi_turn_angle() { return multi_turn_angle_enabled = true, *this; }
         Config& enable_angle_zero_to_2pi() { return angle_zero_to_2pi_enabled = true, *this; }
+        Config& set_default_velocity(double value) { return default_velocity = value, *this; }
         Config& set_node_id(uint8_t value) { return node_id = value, *this; }
 
         Type motor_type;
@@ -46,7 +47,13 @@ public:
         bool reversed = false;
         bool multi_turn_angle_enabled = false;
         bool angle_zero_to_2pi_enabled = false;
+        double default_velocity = kNan;
         uint8_t node_id = 1;
+    };
+
+    struct CommandFrame {
+        uint16_t can_id;
+        CanPacket8 data;
     };
 
     JimiDynamic(
@@ -106,6 +113,7 @@ public:
         reversed_ = config.reversed;
         multi_turn_angle_enabled_ = config.multi_turn_angle_enabled;
         angle_zero_to_2pi_enabled_ = config.angle_zero_to_2pi_enabled;
+        default_velocity_ = config.default_velocity;
 
         multi_turn_initialized_ = false;
         multi_turn_motor_angle_ = 0.0;
@@ -157,18 +165,8 @@ public:
         temperature_ = std::isfinite(mos_temperature_) ? mos_temperature_ : rotor_temperature_;
         *temperature_output_ = temperature_;
 
-        // Protocol §5 / §5.1: ERR == 0xF indicates invalid feedback, uncalibrated state, or fault
-        // latch where POS/VEL/T may be dummy physical-zero (7F FF 7F F7 FF).
-        if (state_ == 0x0Fu) {
-            multi_turn_initialized_ = false;
-            angle_ = kNan;
-            velocity_ = kNan;
-            torque_ = kNan;
-            *angle_output_ = kNan;
-            *velocity_output_ = kNan;
-            *torque_output_ = kNan;
-            return;
-        }
+        // Keep parsing feedback even when state_ == 0x0Fu so upper-layer controllers do not receive
+        // NaN; error-state gating in command generation is also commented out below.
 
         const double sign = reversed_ ? -1.0 : 1.0;
         const double wire_pos = raw_to_wire_angle(p_raw);
@@ -257,15 +255,18 @@ public:
     // MIT zero-torque frame (0x11N): releases output while keeping FOC enabled and polling status.
     // Echoes last valid raw position so firmware's 90-deg MIT entry check does not reject it.
     CanPacket8 generate_zero_torque_command() const {
-        const uint32_t pr = feedback_valid() ? static_cast<uint32_t>(last_raw_angle_)
-                                             : static_cast<uint32_t>(kRawZeroPoint);
+        // const uint32_t pr = feedback_valid() ? static_cast<uint32_t>(last_raw_angle_)
+        //                                      : static_cast<uint32_t>(kRawZeroPoint);
+        const uint32_t pr = has_feedback() ? static_cast<uint32_t>(last_raw_angle_)
+                                           : static_cast<uint32_t>(kRawZeroPoint);
         constexpr uint32_t vr = 0x7FFu; // 0.0 rad/s
         constexpr uint32_t tr = 0x7FFu; // 0.0 Nm
         return pack_mit_raw(pr, vr, 0u, 0u, tr);
     }
 
     CanPacket8 generate_torque_command(double control_torque) const {
-        if (!feedback_valid() || !std::isfinite(control_torque))
+        // if (!feedback_valid() || !std::isfinite(control_torque))
+        if (!has_feedback() || !std::isfinite(control_torque))
             return generate_zero_torque_command();
 
         const double sign = reversed_ ? -1.0 : 1.0;
@@ -284,7 +285,8 @@ public:
         double position, double velocity, double kp, double kd, double torque,
         double current_angle = kNan) const {
         const double current_pos = std::isfinite(current_angle) ? current_angle : angle_;
-        if (!feedback_valid() || !std::isfinite(current_pos) || !std::isfinite(position)
+        // if (!feedback_valid() || !std::isfinite(current_pos) || !std::isfinite(position)
+        if (!has_feedback() || !std::isfinite(current_pos) || !std::isfinite(position)
             || !std::isfinite(velocity) || !std::isfinite(kp) || !std::isfinite(kd)
             || !std::isfinite(torque)) {
             return generate_zero_torque_command();
@@ -325,8 +327,9 @@ public:
             return std::bit_cast<CanPacket8>(out);
         }
 
-        const double speed = std::isfinite(velocity)
-                               ? std::clamp(std::abs(gear_ratio_ * velocity), 0.01, v_max_)
+        const double target_vel = std::isfinite(velocity) ? velocity : default_velocity_;
+        const double speed = std::isfinite(target_vel)
+                               ? std::clamp(std::abs(gear_ratio_ * target_vel), 0.01, v_max_)
                                : v_max_;
         put_f32_le(out, 0, static_cast<float>(position_to_single_turn_wire_angle(position)));
         put_f32_le(out, 4, static_cast<float>(speed));
@@ -335,6 +338,19 @@ public:
 
     CanPacket8 generate_position_velocity_command() const {
         return generate_position_velocity_command(control_angle(), control_velocity());
+    }
+
+    // Position-velocity frame with safe fallback to zero-torque (0x11N) when disabled/NaN/no RX.
+    CommandFrame generate_position_velocity_frame(double position, double velocity) const {
+        if (!has_feedback() || !std::isfinite(position))
+            return {get_torque_command_id(), generate_zero_torque_command()};
+        return {
+            get_position_velocity_command_id(),
+            generate_position_velocity_command(position, velocity)};
+    }
+
+    CommandFrame generate_position_velocity_frame() const {
+        return generate_position_velocity_frame(control_angle(), control_velocity());
     }
 
     // Velocity mode (0x13N): float32 LE rad/s; must be finite (protocol §4.3).
@@ -427,7 +443,8 @@ private:
     }
 
     float current_single_turn_wire_angle() const {
-        if (!feedback_valid())
+        // if (!feedback_valid())
+        if (!has_feedback())
             return 0.0f;
         double wire =
             std::fmod(raw_to_wire_angle(static_cast<uint32_t>(last_raw_angle_)), kTwoPi);
@@ -471,6 +488,7 @@ private:
     bool reversed_ = false;
     bool multi_turn_angle_enabled_ = false;
     bool angle_zero_to_2pi_enabled_ = false;
+    double default_velocity_ = kNan;
     int encoder_zero_point_ = kRawZeroPoint;
 
     double p_max_ = 12.5;

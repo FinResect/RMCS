@@ -142,11 +142,11 @@ private:
             return f.last_valid;
         }
 
-        RCLCPP_WARN(
-            get_logger(),
-            "Resynced joint_%lld theta after %lld ms jump: %.4f -> %.4f (delta=%+.4f rad)",
-            static_cast<long long>(i + 1), static_cast<long long>(f.reject_ticks), f.last_valid,
-            raw_angle, delta);
+        // RCLCPP_WARN(
+        //     get_logger(),
+        //     "Resynced joint_%lld theta after %lld ms jump: %.4f -> %.4f (delta=%+.4f rad)",
+        //     static_cast<long long>(i + 1), static_cast<long long>(f.reject_ticks), f.last_valid,
+        //     raw_angle, delta);
         f.last_valid = raw_angle;
         f.reject_ticks = 0;
         return raw_angle;

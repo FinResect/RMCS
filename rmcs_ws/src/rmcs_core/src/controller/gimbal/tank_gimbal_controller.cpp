@@ -91,6 +91,7 @@ public:
             reset_pids();
             imu_yaw_target_ = kNaN;
             imu_pitch_target_ = kNaN;
+            encoder_bottom_yaw_target_ = kNaN;
             encoder_top_yaw_target_ = kNaN;
             encoder_pitch_target_ = kNaN;
         }
@@ -134,6 +135,7 @@ private:
 
         imu_yaw_target_ = kNaN;
         imu_pitch_target_ = kNaN;
+        encoder_bottom_yaw_target_ = kNaN;
         encoder_top_yaw_target_ = kNaN;
         encoder_pitch_target_ = kNaN;
         *yaw_angle_error_ = kNaN;
@@ -219,6 +221,9 @@ private:
         *yaw_angle_error_ = kNaN;
         *pitch_angle_error_ = kNaN;
 
+        if (std::isnan(encoder_bottom_yaw_target_)) {
+            encoder_bottom_yaw_target_ = *bottom_yaw_angle_;
+        }
         const bool init_yaw = std::isnan(encoder_top_yaw_target_);
         const bool init_pitch = std::isnan(encoder_pitch_target_);
         if (init_yaw) {
@@ -244,9 +249,9 @@ private:
             }
         }
 
-        // Bottom yaw holds fixed encoder angle; top yaw & pitch track encoder targets precisely.
+        // Bottom yaw holds the encoder angle captured on entry; top yaw & pitch track encoder targets.
         const double bottom_error =
-            rmcs_utility::normalize_angle(encoder_bottom_yaw_target_angle_ - *bottom_yaw_angle_);
+            rmcs_utility::normalize_angle(encoder_bottom_yaw_target_ - *bottom_yaw_angle_);
         *bottom_yaw_control_torque_ = bottom_yaw_velocity_pid_.update(
             bottom_yaw_angle_pid_.update(bottom_error) - *bottom_yaw_velocity_);
 
@@ -266,8 +271,6 @@ private:
     const double top_yaw_max_angle_{node::param_or("top_yaw_max_angle", 0.70)};
     const double pitch_min_angle_{node::param_or("pitch_min_angle", -0.42)};
     const double pitch_max_angle_{node::param_or("pitch_max_angle", 0.22)};
-    const double encoder_bottom_yaw_target_angle_{
-        node::param_or("encoder_bottom_yaw_target_angle", 0.0)};
 
     const double imu_joystick_sensitivity_{node::param_or("imu_joystick_sensitivity", 0.006)};
     const double imu_mouse_sensitivity_{node::param_or("imu_mouse_sensitivity", 0.5)};
@@ -280,6 +283,7 @@ private:
 
     double imu_yaw_target_ = kNaN;
     double imu_pitch_target_ = kNaN;
+    double encoder_bottom_yaw_target_ = kNaN;
     double encoder_top_yaw_target_ = kNaN;
     double encoder_pitch_target_ = kNaN;
 

@@ -45,6 +45,7 @@ public:
               rclcpp::NodeOptions{}.automatically_declare_parameters_from_overrides(true))
         , num_axis_(get_parameter("num_axis").as_int())
         , joint_control_torque(num_axis_)
+        , joint_control_angle(num_axis_)
         , joint_target_theta(num_axis_)
         , joint_lower_limit(num_axis_)
         , joint_upper_limit(num_axis_)
@@ -103,6 +104,7 @@ public:
             register_input(joint_prefix + "/friction", joint_friction[i]);
 
             register_output(joint_prefix + "/motor/control_torque", joint_control_torque[i], NAN);
+            register_output(joint_prefix + "/motor/control_angle", joint_control_angle[i], NAN);
         }
 
         for (int64_t i = 0; i < num_axis_; ++i) {
@@ -121,7 +123,6 @@ public:
         register_input("urdf_loaded", is_loaded);
         register_input("/arm/joint_4/position", joint4_position);
         register_input("/arm/enable_flag", is_arm_enable);
-        register_output("/arm/pid_enabled", pid_enabled_output_, false);
 
         const auto list = this->get_parameter("controller_list").as_string_array();
         load_controller_list(list);
@@ -139,9 +140,10 @@ public:
         static int log_tick = 0;
 
         if (!*is_loaded || !model) {
-            for (int64_t i = 0; i < num_axis_; ++i)
+            for (int64_t i = 0; i < num_axis_; ++i) {
                 *joint_control_torque[i] = NAN;
-            *pid_enabled_output_ = false;
+                *joint_control_angle[i] = NAN;
+            }
             if (++log_tick >= 500) {
                 log_tick = 0;
                 // RCLCPP_INFO(
@@ -176,9 +178,19 @@ public:
         }
         const bool state_changed = (*is_arm_enable != last_arm_enable_);
         last_arm_enable_ = *is_arm_enable;
-        *pid_enabled_output_ = *is_arm_enable && pid_enabled_;
         for (int64_t i = 0; i < num_axis_; ++i) {
             *joint_control_torque[i] = tau_cmd_(i);
+            if (*is_arm_enable) {
+                const double target = *joint_target_theta[i];
+                const double lower = *joint_lower_limit[i];
+                const double upper = *joint_upper_limit[i];
+                *joint_control_angle[i] =
+                    (std::isfinite(target) && std::isfinite(lower) && std::isfinite(upper))
+                        ? std::clamp(target, lower, upper)
+                        : NAN;
+            } else {
+                *joint_control_angle[i] = NAN;
+            }
         }
         if (state_changed || ++log_tick >= 500) {
             log_tick = 0;
@@ -390,7 +402,6 @@ private:
     void load_controller_list(const std::vector<std::string>& list) {
         controller_list.clear();
         controller_list.reserve(list.size());
-        pid_enabled_ = false;
         // record's string_views point into list's elements; list must outlive record
         std::unordered_set<std::string_view> record;
         record.reserve(list.size());
@@ -405,8 +416,6 @@ private:
             for (const auto& [name, fn] : term_table_) {
                 if (sv == name) {
                     controller_list.push_back(fn);
-                    if (sv == "pid")
-                        pid_enabled_ = true;
                     matched = true;
                     break;
                 }
@@ -440,6 +449,7 @@ private:
     std::vector<pid::PidCalculator> joint_vel_pid_controller;
 
     std::vector<OutputInterface<double>> joint_control_torque;
+    std::vector<OutputInterface<double>> joint_control_angle;
 
     std::vector<InputInterface<double>> joint_target_theta;
     std::vector<InputInterface<double>> joint_lower_limit;
@@ -453,8 +463,6 @@ private:
 
     InputInterface<Eigen::Vector3d> joint4_position;
     InputInterface<bool> is_arm_enable;
-    bool pid_enabled_{false};
-    OutputInterface<bool> pid_enabled_output_;
     bool last_arm_enable_ = false;
 
     InputInterface<bool> is_loaded;

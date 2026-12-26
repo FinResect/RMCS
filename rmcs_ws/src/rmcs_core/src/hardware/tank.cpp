@@ -2,7 +2,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <format>
 #include <limits>
 #include <memory>
 #include <string>
@@ -21,7 +20,6 @@
 #include <rmcs_msgs/serial_interface.hpp>
 #include <rmcs_msgs/switch.hpp>
 #include <rmcs_utility/ring_buffer.hpp>
-#include <rmcs_utility/thread_config.hpp>
 #include <std_msgs/msg/int32.hpp>
 
 #include "hardware/device/JimiDynamic.hpp"
@@ -37,42 +35,6 @@
 #include "hardware/device/remote_control.hpp"
 
 namespace rmcs_core::hardware {
-
-namespace {
-
-auto make_usb_event_thread_options(const rclcpp::Logger& logger, const char* thread_name) {
-    const rmcs_utility::ThreadConfig rt_config{
-        std::format("name={};policy=fifo;priority=80", thread_name)};
-    const rmcs_utility::ThreadConfig fallback_config{
-        std::format("name={};policy=other;nice=-10", thread_name)};
-    return librmcs::board::bind_advanced_options(
-        [logger, rt_config, fallback_config, thread_name]() noexcept {
-            try {
-                if (const auto result = rt_config.apply_to_current_thread(); result) {
-                    RCLCPP_INFO(
-                        logger, "USB event thread '%s' set to SCHED_FIFO priority 80", thread_name);
-                    return;
-                } else {
-                    RCLCPP_WARN(
-                        logger,
-                        "USB event thread '%s' failed to set SCHED_FIFO (%s), falling back to "
-                        "nice -10",
-                        thread_name, result.error().c_str());
-                }
-
-                if (const auto result = fallback_config.apply_to_current_thread(); result) {
-                    RCLCPP_INFO(
-                        logger, "USB event thread '%s' set to SCHED_OTHER nice -10", thread_name);
-                } else {
-                    RCLCPP_WARN(
-                        logger, "USB event thread '%s' failed to set nice -10 (%s)", thread_name,
-                        result.error().c_str());
-                }
-            } catch (...) {}
-        });
-}
-
-} // namespace
 
 class Tank
     : public rmcs_executor::Component
@@ -151,15 +113,13 @@ private:
         Tank& tank_;
     };
 
-    class ChassisBoard final
-        : public librmcs::board::RmcsBoardLite::Callback
-        , rclcpp::Node {
+    class ChassisBoard final : public librmcs::board::RmcsBoardLite::Callback {
     public:
         friend class Tank;
 
         explicit ChassisBoard(
             Tank& tank, TankCommand& tank_command, const std::string& serial_filter)
-            : rclcpp::Node{"chassis_board"}
+            : logger_(tank.get_logger())
             , bmi088_(1000, 0.2, 0)
             , steering_motor_(
                   {tank, tank_command, "/chassis/steering/left_front"},
@@ -426,6 +386,8 @@ private:
             return false;
         }
 
+        rclcpp::Logger logger_;
+
         device::Bmi088 bmi088_;
 
         device::DjiMotor steering_motor_[4];
@@ -443,14 +405,13 @@ private:
         std::unique_ptr<librmcs::board::RmcsBoardLite> board_;
     };
 
-    class ArmBoard final
-        : public librmcs::board::RmcsBoardLite::Callback
-        , rclcpp::Node {
+    class ArmBoard final : public librmcs::board::RmcsBoardLite::Callback {
     public:
         friend class Tank;
 
         explicit ArmBoard(Tank& tank, TankCommand& tank_command, const std::string& serial_filter)
-            : rclcpp::Node{"arm_board"}
+            : logger_(tank.get_logger())
+            , clock_(tank.get_clock())
             , joint1_(tank, tank_command, "/arm/joint_1/motor")
             , joint2_(tank, tank_command, "/arm/joint_2/motor")
             , joint3_(tank, tank_command, "/arm/joint_3/motor")
@@ -473,31 +434,48 @@ private:
             joint1_.configure(
                 LkMotor::Config{LkMotor::Type::kMG5010Ei36}
                     .set_encoder_zero_point(zero_point("joint1_zero_point"))
-                    .set_reversed());
+                    .enable_multi_turn_angle()
+                    .enable_angle_zero_to_2pi());
             joint2_.configure(LkMotor::Config{LkMotor::Type::kMF7015V210T}.set_gear_ratio(45.0));
             joint3_.configure(
                 JimiDynamic::Config{JimiDynamic::Type::kG6618}
                     .set_encoder_zero_point(zero_point("joint3_zero_point"))
+                    .enable_multi_turn_angle()
+                    .enable_angle_zero_to_2pi()
+                    .set_reversed()
                     .set_node_id(3));
             joint4_.configure(
                 JimiDynamic::Config{JimiDynamic::Type::kG6618}
                     .set_encoder_zero_point(zero_point("joint4_zero_point"))
+                    .enable_multi_turn_angle()
+                    .enable_angle_zero_to_2pi()
+                    .set_default_velocity(
+                        tank.has_parameter("joint4_pos_vel_max_velocity")
+                            ? tank.get_parameter("joint4_pos_vel_max_velocity").as_double()
+                            : 2.0)
                     .set_node_id(4));
             joint5_.configure(
-                LkMotor::Config{LkMotor::Type::kMG5010Ei10}.set_encoder_zero_point(
-                    zero_point("joint5_zero_point")));
+                LkMotor::Config{LkMotor::Type::kMG5010Ei10}
+                    .set_encoder_zero_point(zero_point("joint5_zero_point"))
+                    .enable_multi_turn_angle()
+                    .enable_angle_zero_to_2pi());
             joint6_.configure(
-                LkMotor::Config{LkMotor::Type::kMG5010Ei10}.set_encoder_zero_point(
-                    zero_point("joint6_zero_point")));
+                LkMotor::Config{LkMotor::Type::kMG5010Ei10}
+                    .set_encoder_zero_point(zero_point("joint6_zero_point"))
+                    .enable_multi_turn_angle()
+                    .enable_angle_zero_to_2pi());
             joint7_.configure(
                 LkMotor::Config{LkMotor::Type::kMHF6015}
                     .set_encoder_zero_point(zero_point("joint7_zero_point"))
+                    .enable_multi_turn_angle()
+                    .enable_angle_zero_to_2pi()
                     .set_reversed());
 
             gripper_.configure(
                 LkMotor::Config{LkMotor::Type::kMG4005i10V2}
                     .set_encoder_zero_point(zero_point("gripper_zero_point"))
                     .enable_multi_turn_angle()
+                    .enable_angle_zero_to_2pi()
                     .set_reversed());
 
             encoder_.configure(
@@ -512,23 +490,6 @@ private:
             top_yaw_.configure(
                 LkMotor::Config{LkMotor::Type::kMG5010Ei10}.set_encoder_zero_point(
                     zero_point("top_yaw_zero_point")));
-
-            auto mit_gain = [&tank](const char* name) {
-                return tank.has_parameter(name) ? tank.get_parameter(name).as_double() : 0.0;
-            };
-            joint3_mit_kp_ = mit_gain("joint3_mit_kp");
-            joint3_mit_kd_ = mit_gain("joint3_mit_kd");
-            joint4_mit_kp_ = mit_gain("joint4_mit_kp");
-            joint4_mit_kd_ = mit_gain("joint4_mit_kd");
-            if (tank.has_parameter("pid_active_joint"))
-                pid_active_joint_ =
-                    static_cast<int>(tank.get_parameter("pid_active_joint").as_int());
-
-            tank_command.register_input("/arm/joint_3/theta", joint3_theta_);
-            tank_command.register_input("/arm/joint_4/theta", joint4_theta_);
-            tank_command.register_input("/arm/joint_3/target_theta", joint3_target_theta_);
-            tank_command.register_input("/arm/joint_4/target_theta", joint4_target_theta_);
-            tank_command.register_input("/arm/pid_enabled", pid_enabled_, false);
 
             board_ = std::make_unique<librmcs::board::RmcsBoardLite>(*this, serial_filter);
         }
@@ -564,7 +525,7 @@ private:
 
             if (!joint3_.feedback_valid() || !joint4_.feedback_valid()) {
                 RCLCPP_WARN_THROTTLE(
-                    get_logger(), *get_clock(), 2000,
+                    logger_, *clock_, 2000,
                     "G6618 feedback invalid: j3(rx=%d, err=0x%X) j4(rx=%d, err=0x%X)",
                     static_cast<int>(joint3_.has_feedback()),
                     static_cast<unsigned>(joint3_.state()),
@@ -597,25 +558,14 @@ private:
                     {.can_id = 0x146, .can_data = joint6_.generate_torque_command().as_bytes()});
             } else {
                 if (jimi_enable(dr16, tx, joint3_, joint4_)) {
-                    const bool mit_pid_enabled = !pid_enabled_.ready() || *pid_enabled_;
-                    const bool j3_mit_active =
-                        mit_pid_enabled && (pid_active_joint_ == 0 || pid_active_joint_ == 3);
-                    const bool j4_mit_active =
-                        mit_pid_enabled && (pid_active_joint_ == 0 || pid_active_joint_ == 4);
-                    auto j3_cmd = joint3_.generate_mit_command(
-                        *joint3_target_theta_, 0.0, j3_mit_active ? joint3_mit_kp_ : 0.0,
-                        j3_mit_active ? joint3_mit_kd_ : 0.0, joint3_.control_torque(),
-                        *joint3_theta_);
-                    auto j4_cmd = joint4_.generate_mit_command(
-                        *joint4_target_theta_, 0.0, j4_mit_active ? joint4_mit_kp_ : 0.0,
-                        j4_mit_active ? joint4_mit_kd_ : 0.0, joint4_.control_torque(),
-                        *joint4_theta_);
                     tx.can_transmit(
                         Spec::kCans.kCan0,
-                        {.can_id = joint3_.get_mit_command_id(), .can_data = j3_cmd.as_bytes()});
+                        {.can_id = joint3_.get_torque_command_id(),
+                         .can_data = joint3_.generate_torque_command().as_bytes()});
+                    auto j4_cmd = joint4_.generate_position_velocity_frame();
                     tx.can_transmit(
                         Spec::kCans.kCan0,
-                        {.can_id = joint4_.get_mit_command_id(), .can_data = j4_cmd.as_bytes()});
+                        {.can_id = j4_cmd.can_id, .can_data = j4_cmd.data.as_bytes()});
                 }
                 tx.can_transmit(
                     Spec::kCans.kCan1,
@@ -683,8 +633,8 @@ private:
                 return false;
             }
 
-            constexpr int kClearErrorCount = 1;
-            constexpr int kEnableCount = 1;
+            constexpr int kClearErrorCount = 10;
+            constexpr int kEnableCount = 10;
             if (enable_step >= kClearErrorCount + kEnableCount)
                 return true;
 
@@ -702,20 +652,13 @@ private:
             return false;
         }
 
+        rclcpp::Logger logger_;
+        rclcpp::Clock::SharedPtr clock_;
+
         device::LkMotor joint1_;
         device::LkMotor joint2_;
         device::JimiDynamic joint3_;
         device::JimiDynamic joint4_;
-        double joint3_mit_kp_ = 0.0;
-        double joint3_mit_kd_ = 0.0;
-        double joint4_mit_kp_ = 0.0;
-        double joint4_mit_kd_ = 0.0;
-        int pid_active_joint_ = 0;
-        rmcs_executor::Component::InputInterface<double> joint3_theta_;
-        rmcs_executor::Component::InputInterface<double> joint4_theta_;
-        rmcs_executor::Component::InputInterface<double> joint3_target_theta_;
-        rmcs_executor::Component::InputInterface<double> joint4_target_theta_;
-        rmcs_executor::Component::InputInterface<bool> pid_enabled_;
         device::LkMotor joint5_;
         device::LkMotor joint6_;
         device::LkMotor joint7_;
@@ -726,15 +669,13 @@ private:
         std::unique_ptr<librmcs::board::RmcsBoardLite> board_;
     };
 
-    class ShootingBoard final
-        : public librmcs::board::RmcsBoardLite::Callback
-        , rclcpp::Node {
+    class ShootingBoard final : public librmcs::board::RmcsBoardLite::Callback {
     public:
         friend class Tank;
 
         explicit ShootingBoard(
             Tank& tank, TankCommand& tank_command, const std::string& serial_filter)
-            : rclcpp::Node{"shooting_board"}
+            : logger_(tank.get_logger())
             , friction_wheel_(
                   {tank, tank_command, "/shooting/friction_motor/upper"},
                   {tank, tank_command, "/shooting/friction_motor/left"},
@@ -964,6 +905,8 @@ private:
             *yaw_velocity_imu_ = gyro_yaw->z();
             *pitch_velocity_imu_ = snapshot->gyro_body.y();
         }
+
+        rclcpp::Logger logger_;
 
         device::Dr16 dr16_;
         device::DjiMotor friction_wheel_[3];
